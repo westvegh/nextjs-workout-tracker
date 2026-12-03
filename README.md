@@ -54,7 +54,7 @@ npm run dev
 - [Tailwind CSS v4](https://tailwindcss.com)
 - TypeScript strict mode
 
-## Vibe coding
+## Use with a coding agent
 
 If you're iterating with an AI agent, copy the universal integration prompt from [exerciseapi.dev/#integration](https://exerciseapi.dev/#integration) and paste it into Cursor, Claude Code, or Codex. The prompt covers the API surface, auth headers, pagination, and error shapes — your agent will wire up exercises correctly the first time.
 
