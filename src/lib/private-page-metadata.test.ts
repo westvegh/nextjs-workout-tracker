@@ -17,7 +17,25 @@ describe("private pages stay out of search results", () => {
       path.join(__dirname, "..", "app", "layout.tsx"),
       "utf8",
     );
-    expect(root).not.toMatch(/robots/);
+    expect(root).not.toMatch(/index:\s*false/);
+  });
+
+  it("no page or nested layout under a private section overrides the rule", () => {
+    const appDir = path.join(__dirname, "..", "app");
+    for (const dir of ["workouts", "auth"]) {
+      const files = readdirSync(path.join(appDir, dir), {
+        recursive: true,
+      }) as string[];
+      const overrides = files
+        .filter((f) => /(^|\/)(page|layout)\.tsx$/.test(f))
+        .filter((f) => !(f === "layout.tsx"))
+        .filter((f) =>
+          /export\s+(const\s+metadata|(async\s+)?function\s+generateMetadata)|robots/.test(
+            readFileSync(path.join(appDir, dir, f), "utf8"),
+          ),
+        );
+      expect(overrides).toEqual([]);
+    }
   });
 
   it("the private sections have a layout (so no page escapes the rule)", () => {
