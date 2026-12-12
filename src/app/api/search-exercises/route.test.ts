@@ -116,3 +116,65 @@ describe("GET /api/search-exercises", () => {
     expect(calls[0].url).not.toContain("search=");
   });
 });
+
+describe("GET /api/search-exercises — hosted demo mode", () => {
+  const SECRET = "SECRET-LONG-FORM-TEXT";
+  function rich(id: string): ApiExercise {
+    return exercise({
+      id,
+      name: id.replace(/_/g, " "),
+      keywords: [`${SECRET} kw`],
+      secondaryMuscles: ["triceps"],
+      instructions: [`${SECRET} step`],
+      exerciseTips: [`${SECRET} tip`],
+      commonMistakes: [`${SECRET} mistake`],
+      safetyInfo: `${SECRET} safety`,
+      overview: `${SECRET} overview`,
+      variations: [`${SECRET} variation`],
+      images: ["https://cdn.exerciseapi.dev/images/x.jpg"],
+      videos: [
+        {
+          url: `https://cdn.exerciseapi.dev/videos/${id}.mp4`,
+          format: "mp4",
+          resolution: "1080p",
+          aspectRatio: "16:9",
+          durationSeconds: 8,
+        },
+      ],
+    });
+  }
+
+  it("ON: strips long-form text and every non-sample video", async () => {
+    process.env.HOSTED_DEMO_MODE = "1";
+    mockFetch(() => ({
+      body: {
+        data: [rich("Barbell_Back_Squat"), rich("Machine_Bench_Press")],
+        total: null,
+        limit: 20,
+        offset: 0,
+      },
+    }));
+    const { GET } = await import("./route");
+    const res = await GET(new Request("http://localhost/api/search-exercises?q=press"));
+    const body = (await res.json()) as { data: ApiExercise[] };
+    expect(JSON.stringify(body)).not.toContain(SECRET);
+    expect(JSON.stringify(body)).not.toContain("images/");
+    const squat = body.data.find((e) => e.id === "Barbell_Back_Squat")!;
+    const machine = body.data.find((e) => e.id === "Machine_Bench_Press")!;
+    expect(squat.videos[0].url).toContain("Barbell_Back_Squat.mp4");
+    expect(machine.videos).toEqual([]);
+    expect(machine.instructions).toEqual([]);
+    expect(machine.secondaryMuscles).toEqual([]);
+    expect(machine.name).toBe("Machine Bench Press");
+  });
+
+  it("OFF: returns upstream rows unchanged", async () => {
+    delete process.env.HOSTED_DEMO_MODE;
+    const upstream = [rich("Machine_Bench_Press")];
+    mockFetch(() => ({ body: { data: upstream, total: null, limit: 20, offset: 0 } }));
+    const { GET } = await import("./route");
+    const res = await GET(new Request("http://localhost/api/search-exercises?q=press"));
+    const body = (await res.json()) as { data: ApiExercise[] };
+    expect(body.data).toEqual(upstream);
+  });
+});

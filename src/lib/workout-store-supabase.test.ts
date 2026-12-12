@@ -93,11 +93,11 @@ class FakeQuery {
   }
 
   async single(): Promise<{ data: FakeRow | null; error: unknown }> {
-    return this.execute(true);
+    return this.execute(true) as Promise<{ data: FakeRow | null; error: unknown }>;
   }
 
   async maybeSingle(): Promise<{ data: FakeRow | null; error: unknown }> {
-    return this.execute(true);
+    return this.execute(true) as Promise<{ data: FakeRow | null; error: unknown }>;
   }
 
   then<T>(
@@ -119,8 +119,8 @@ class FakeQuery {
 
     if (this.op === "insert" || this.op === "upsert") {
       const assigned = this.rows.map((row) => ({
-        id: row.id ?? uuid(this.table, this.db.nextId()),
         ...row,
+        id: row.id ?? uuid(this.table, this.db.nextId()),
       }));
       store[this.table].push(...assigned);
       const returned = reorderInserts(assigned, this.db.options.rowOrderOnInsert ?? "insert");
@@ -217,7 +217,7 @@ class FakeSupabase {
 
 // Typecast wrapper so our fake satisfies the constructor signature.
 function makeStore(fake: FakeSupabase, userId = "user-1"): SupabaseStore {
-  return new SupabaseStore(fake as unknown as Parameters<typeof SupabaseStore>[0], userId);
+  return new SupabaseStore(fake as unknown as ConstructorParameters<typeof SupabaseStore>[0], userId);
 }
 
 describe("SupabaseStore", () => {

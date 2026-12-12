@@ -1,6 +1,14 @@
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, PlayCircle } from "lucide-react";
 import { fetchExercise } from "@/lib/exercise-api/client";
+import type { ApiExercise } from "@/lib/exercise-api/types";
+import {
+  DEMO_API_KEY_URL,
+  DEMO_SAMPLE_VIDEO_COUNT,
+  DEMO_SAMPLE_VIDEOS_PATH,
+  isHostedDemoMode,
+  sanitizeExerciseForDetail,
+} from "@/lib/demo-gate";
 import { createClient } from "@/lib/supabase/server";
 import { Badge } from "@/components/badge";
 import { Button } from "@/components/ui/button";
@@ -41,10 +49,10 @@ export default async function ExerciseDetailPage({
     );
   }
 
-  let exercise: Awaited<ReturnType<typeof fetchExercise>> = null;
+  let rawExercise: ApiExercise | null = null;
   let loadError: string | null = null;
   try {
-    exercise = await fetchExercise(id);
+    rawExercise = await fetchExercise(id);
   } catch (error) {
     loadError =
       error instanceof Error ? error.message : "Failed to load exercise.";
@@ -60,7 +68,7 @@ export default async function ExerciseDetailPage({
     );
   }
 
-  if (!exercise) {
+  if (!rawExercise) {
     return (
       <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-16 text-center">
         <h1 className="text-2xl font-semibold tracking-tight">
@@ -88,6 +96,14 @@ export default async function ExerciseDetailPage({
   } catch {
     isLoggedIn = false;
   }
+
+  // Hosted demo: render only the sanitized record. The raw upstream row is
+  // never referenced below this point, so gated text and video URLs cannot
+  // reach the HTML or the RSC payload.
+  const demoMode = isHostedDemoMode();
+  const { exercise, isPreviewOnly } = demoMode
+    ? sanitizeExerciseForDetail(rawExercise)
+    : { exercise: rawExercise, isPreviewOnly: false };
 
   const video = exercise.videos[0];
   const image = exercise.images[0];
@@ -138,6 +154,8 @@ export default async function ExerciseDetailPage({
               playsInline
               className="w-full rounded-lg border bg-black"
             />
+          ) : demoMode ? (
+            <DemoVideoPreview showLinks={!isPreviewOnly} />
           ) : image ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -154,6 +172,8 @@ export default async function ExerciseDetailPage({
 
         <aside className="space-y-6 lg:col-span-2">
           <MetaBlock exercise={exercise} />
+
+          {isPreviewOnly ? <DemoDetailPreview /> : null}
 
           {exercise.instructions.length > 0 ? (
             <Section title="Instructions">
@@ -226,11 +246,53 @@ function Section({
   );
 }
 
-function MetaBlock({
-  exercise,
-}: {
-  exercise: NonNullable<Awaited<ReturnType<typeof fetchExercise>>>;
-}) {
+function DemoLinks() {
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+      <Button asChild size="sm">
+        <Link href={DEMO_SAMPLE_VIDEOS_PATH}>Browse sample videos</Link>
+      </Button>
+      <Button asChild size="sm" variant="outline">
+        <a href={DEMO_API_KEY_URL} target="_blank" rel="noreferrer">
+          Get an API key
+          <ArrowUpRight className="ml-1 h-3.5 w-3.5" />
+        </a>
+      </Button>
+    </div>
+  );
+}
+
+function DemoVideoPreview({ showLinks }: { showLinks: boolean }) {
+  return (
+    <div
+      className="flex aspect-video flex-col items-center justify-center rounded-lg border bg-muted/40 p-6 text-center"
+      data-testid="demo-video-preview"
+    >
+      <PlayCircle className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
+      <p className="mt-3 text-sm font-medium text-foreground">
+        Live demo includes {DEMO_SAMPLE_VIDEO_COUNT} sample videos.
+      </p>
+      {showLinks ? <DemoLinks /> : null}
+    </div>
+  );
+}
+
+function DemoDetailPreview() {
+  return (
+    <div
+      className="rounded-lg border bg-card p-5 text-center"
+      data-testid="demo-detail-preview"
+    >
+      <p className="text-sm text-foreground">
+        Full instructions, tips, and form cues for all 2,200+ exercises come
+        with an API key.
+      </p>
+      <DemoLinks />
+    </div>
+  );
+}
+
+function MetaBlock({ exercise }: { exercise: ApiExercise }) {
   const metaItems: Array<{ label: string; value: string | null }> = [
     { label: "Category", value: exercise.category },
     { label: "Level", value: exercise.level },

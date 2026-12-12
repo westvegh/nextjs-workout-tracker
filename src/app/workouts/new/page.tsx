@@ -1,4 +1,5 @@
 import { fetchExercise } from "@/lib/exercise-api/client";
+import { isDemoVideoAllowed, isHostedDemoMode } from "@/lib/demo-gate";
 import { NewWorkoutBuilder } from "./new-workout-builder";
 import type { PickerResult } from "@/components/exercise-picker-dialog";
 
@@ -21,7 +22,11 @@ export default async function NewWorkoutPage({
           name: ex.name,
           muscle: ex.primaryMuscles[0] ?? null,
           equipment: ex.equipment,
-          videoUrl: ex.videos?.[0]?.url ?? null,
+          // Hosted demo: only sample-video exercises carry a URL.
+          videoUrl:
+            isHostedDemoMode() && !isDemoVideoAllowed(ex.id)
+              ? null
+              : (ex.videos?.[0]?.url ?? null),
         };
       }
     } catch {

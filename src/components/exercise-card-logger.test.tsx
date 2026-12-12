@@ -142,4 +142,71 @@ describe("ExerciseCardLogger", () => {
     fireEvent.click(screen.getByRole("button", { name: /add set/i }));
     expect(onAddSet).toHaveBeenCalledOnce();
   });
+
+  function mockDetail(body: unknown, status = 200) {
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      })
+    ) as unknown as typeof fetch;
+  }
+
+  function renderCard() {
+    render(
+      <ExerciseCardLogger
+        exercise={baseExercise()}
+        orderIndex={0}
+        history={null}
+        activeSetIdx={0}
+        onUpdateSet={() => {}}
+        onToggleSet={() => {}}
+        onRemoveSet={() => {}}
+        onAddSet={() => {}}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /show demo/i }));
+  }
+
+  it("hosted demo: demoGated shows the sample-videos note, not 'Video coming soon'", async () => {
+    mockDetail({ name: "Barbell Bench Press", videoUrl: null, demoGated: true });
+    renderCard();
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-gated-note")).toBeTruthy();
+    });
+    expect(screen.getByText(/Live demo includes 15 sample videos/)).toBeTruthy();
+    const link = screen.getByRole("link", { name: /get an api key/i });
+    expect(link.getAttribute("href")).toBe("https://exerciseapi.dev/dashboard");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(screen.queryByText(/Video coming soon/)).toBeNull();
+    expect(document.querySelector("video")).toBeNull();
+  });
+
+  it("no video and no demoGated still says 'Video coming soon'", async () => {
+    mockDetail({ name: "Barbell Bench Press", videoUrl: null });
+    renderCard();
+    await waitFor(() => {
+      expect(screen.getByText(/Video coming soon/)).toBeTruthy();
+    });
+    expect(screen.queryByTestId("demo-gated-note")).toBeNull();
+  });
+
+  it("a real videoUrl wins even if demoGated is somehow set", async () => {
+    mockDetail({ name: "x", videoUrl: "https://x/v.mp4", demoGated: true });
+    renderCard();
+    await waitFor(() => {
+      expect(document.querySelector("video")?.getAttribute("src")).toBe(
+        "https://x/v.mp4"
+      );
+    });
+    expect(screen.queryByTestId("demo-gated-note")).toBeNull();
+  });
+
+  it("a truthy non-boolean demoGated is not treated as gated", async () => {
+    mockDetail({ name: "x", videoUrl: null, demoGated: "yes" });
+    renderCard();
+    await waitFor(() => {
+      expect(screen.getByText(/Video coming soon/)).toBeTruthy();
+    });
+  });
 });

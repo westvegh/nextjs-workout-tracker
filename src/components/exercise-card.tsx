@@ -21,9 +21,16 @@ interface ExerciseCardProps {
   /** Optional pre-computed "Last: 3d ago" string. Library page populates this
    *  from the workout store; other callers can omit. */
   lastPerformed?: string | null;
+  /** Hosted demo: a card without a video shows "Demo preview", because the
+   *  demo hides videos outside the sample set. */
+  demoMode?: boolean;
 }
 
-export function ExerciseCard({ exercise, lastPerformed }: ExerciseCardProps) {
+export function ExerciseCard({
+  exercise,
+  lastPerformed,
+  demoMode = false,
+}: ExerciseCardProps) {
   const muscle = exercise.primaryMuscles[0];
   const video = exercise.videos?.[0];
   const { isFavorite, toggle, hydrated } = useExerciseFavorites();
@@ -57,7 +64,7 @@ export function ExerciseCard({ exercise, lastPerformed }: ExerciseCardProps) {
           </>
         ) : (
           <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
-            Video coming soon
+            {demoMode ? "Demo preview" : "Video coming soon"}
           </div>
         )}
         {hydrated ? (
