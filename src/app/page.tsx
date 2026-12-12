@@ -5,6 +5,12 @@ import { Button } from "@/components/ui/button";
 import { FeaturedMovementCard } from "@/components/featured-movement-card";
 import { fetchExercises } from "@/lib/exercise-api/client";
 import type { ApiExercise } from "@/lib/exercise-api/types";
+import { fetchDemoSampleExercises } from "@/lib/demo-samples";
+import {
+  DEMO_FEATURED_IDS,
+  isHostedDemoMode,
+  sanitizeExerciseForList,
+} from "@/lib/demo-gate";
 
 // ISR — let Next.js serve cached HTML between revalidations so most visitors
 // don't re-run the server component at all.
@@ -23,7 +29,7 @@ const FEATURES = [
   {
     icon: PlayCircle,
     title: "Videos + instructions",
-    body: "Every exercise ships with demo video, step-by-step instructions, tips, common mistakes, and safety info.",
+    body: "Includes demo videos, step-by-step instructions, tips, common mistakes, and safety info.",
   },
   {
     icon: Lock,
@@ -71,8 +77,30 @@ const loadFeaturedMovements = unstable_cache(
   { revalidate: 3600, tags: ["exerciseapi-exercises"] }
 );
 
+// Hosted demo: feature the flagship sample-video exercises, so every card
+// plays and opens a full detail page. Uses its own (1h-cached) loader rather
+// than the key above, so a deploy that turns demo mode on never serves the
+// old cached rows.
+async function loadDemoFeaturedMovements(): Promise<ApiExercise[]> {
+  if (!process.env.EXERCISEAPI_KEY) return [];
+  try {
+    const samples = await fetchDemoSampleExercises();
+    const byId = new Map(samples.map((ex) => [ex.id, ex]));
+    return DEMO_FEATURED_IDS.map((id) => byId.get(id))
+      .filter((ex): ex is ApiExercise => !!ex)
+      .map(sanitizeExerciseForList)
+      .filter((ex) => ex.videos.length > 0)
+      .slice(0, FEATURED_CARDS);
+  } catch {
+    return [];
+  }
+}
+
 export default async function Home() {
-  const featured = await loadFeaturedMovements();
+  const demoMode = isHostedDemoMode();
+  const featured = demoMode
+    ? await loadDemoFeaturedMovements()
+    : await loadFeaturedMovements();
 
   return (
     <main className="flex-1">
@@ -129,7 +157,7 @@ export default async function Home() {
               </div>
               <Button asChild variant="ghost" size="sm">
                 <Link href="/exercises?videos=1">
-                  Browse all videos
+                  {demoMode ? "Browse sample videos" : "Browse all videos"}
                   <ArrowRight className="ml-1 h-4 w-4" />
                 </Link>
               </Button>

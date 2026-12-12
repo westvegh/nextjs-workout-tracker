@@ -15,7 +15,8 @@
  */
 
 import { useState } from "react";
-import { Play, Plus, Trophy } from "lucide-react";
+import { ArrowUpRight, Play, Plus, Trophy } from "lucide-react";
+import { DEMO_API_KEY_URL, DEMO_SAMPLE_VIDEO_COUNT } from "@/lib/demo-gate";
 import { MiniRing } from "./mini-ring";
 import { Sparkline } from "./sparkline";
 import { SET_ROW_GRID, SetRow, type SetRowSetState } from "./set-row";
@@ -46,6 +47,8 @@ type DemoState =
   | { kind: "loading" }
   | { kind: "ready"; url: string }
   | { kind: "none" }
+  // Hosted demo hid the video (not the same as "no video exists").
+  | { kind: "gated" }
   | { kind: "error" };
 
 export function ExerciseCardLogger({
@@ -92,8 +95,17 @@ export function ExerciseCardLogger({
           );
           throw new Error(`status ${res.status}`);
         }
-        const body = (await res.json()) as { videoUrl: string | null };
-        setDemo(body.videoUrl ? { kind: "ready", url: body.videoUrl } : { kind: "none" });
+        const body = (await res.json()) as {
+          videoUrl: string | null;
+          demoGated?: boolean;
+        };
+        setDemo(
+          body.videoUrl
+            ? { kind: "ready", url: body.videoUrl }
+            : body.demoGated === true
+              ? { kind: "gated" }
+              : { kind: "none" }
+        );
       } catch (err) {
         console.error("exercise-detail fetch error", ex.exercise_id, err);
         setDemo({ kind: "error" });
@@ -211,6 +223,22 @@ export function ExerciseCardLogger({
               ) : demo.kind === "none" ? (
                 <p className="py-6 text-center text-xs text-muted-foreground">
                   Video coming soon
+                </p>
+              ) : demo.kind === "gated" ? (
+                <p
+                  className="py-6 text-center text-xs text-muted-foreground"
+                  data-testid="demo-gated-note"
+                >
+                  Live demo includes {DEMO_SAMPLE_VIDEO_COUNT} sample videos.{" "}
+                  <a
+                    href={DEMO_API_KEY_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-0.5 font-medium text-foreground underline-offset-4 hover:underline"
+                  >
+                    Get an API key
+                    <ArrowUpRight className="h-3 w-3" />
+                  </a>
                 </p>
               ) : demo.kind === "error" ? (
                 <p className="py-6 text-center text-xs text-muted-foreground">

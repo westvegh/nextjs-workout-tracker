@@ -176,6 +176,32 @@ export async function fetchMuscles(): Promise<string[]> {
   return normalizeToStrings(await fetchList("muscles"));
 }
 
+/**
+ * Display group → member muscles, from the same 24h-cached /muscles call.
+ * Keys and values are lowercased. Entries that are not
+ * `{ displayGroup: string, muscles: string[] }` objects are skipped, so a
+ * shape change upstream degrades to an empty map instead of throwing.
+ */
+export async function fetchMuscleGroups(): Promise<Record<string, string[]>> {
+  const raw = await fetchList("muscles");
+  const map: Record<string, string[]> = Object.create(null);
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.displayGroup !== "string") continue;
+    const group = obj.displayGroup.trim().toLowerCase();
+    if (!group) continue;
+    const muscles = Array.isArray(obj.muscles)
+      ? obj.muscles
+          .filter((m): m is string => typeof m === "string")
+          .map((m) => m.trim().toLowerCase())
+          .filter((m) => m.length > 0)
+      : [];
+    map[group] = muscles;
+  }
+  return map;
+}
+
 export async function fetchEquipment(): Promise<string[]> {
   return normalizeToStrings(await fetchList("equipment"));
 }

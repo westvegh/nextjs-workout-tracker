@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { searchAndPaginate } from "@/lib/exercise-search";
+import { isHostedDemoMode, sanitizeExerciseForList } from "@/lib/demo-gate";
 
 const SEARCH_PAGE_SIZE = 20;
 
@@ -22,7 +23,11 @@ export async function GET(request: Request) {
       SEARCH_PAGE_SIZE,
       0
     );
-    return NextResponse.json({ data: result.data });
+    // Hosted demo: identity + short metadata only, sample-video URLs only.
+    const data = isHostedDemoMode()
+      ? result.data.map(sanitizeExerciseForList)
+      : result.data;
+    return NextResponse.json({ data });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Search failed";

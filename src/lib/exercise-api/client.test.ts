@@ -197,4 +197,61 @@ describe("exercise-api/client", () => {
       expect(result).toEqual({ id: "abc", name: "Bench Press" });
     });
   });
+
+  describe("fetchMuscleGroups", () => {
+    it("maps lowercased display groups to lowercased muscles", async () => {
+      setFetch(
+        vi.fn(async () =>
+          jsonResponse({
+            data: [
+              { displayGroup: "Upper Legs", muscles: ["Quadriceps", "Hamstrings "] },
+              { displayGroup: "Chest", muscles: ["chest"] },
+            ],
+          })
+        )
+      );
+      const { fetchMuscleGroups } = await importClient();
+      expect(await fetchMuscleGroups()).toEqual({
+        "upper legs": ["quadriceps", "hamstrings"],
+        chest: ["chest"],
+      });
+    });
+
+    it("skips malformed entries instead of throwing", async () => {
+      setFetch(
+        vi.fn(async () =>
+          jsonResponse({
+            data: [
+              "biceps",
+              null,
+              42,
+              ["array"],
+              { displayGroup: 7, muscles: ["x"] },
+              { displayGroup: "  ", muscles: ["x"] },
+              { displayGroup: "Back", muscles: "lats" },
+              { displayGroup: "Arms", muscles: ["biceps", 3, null, ""] },
+            ],
+          })
+        )
+      );
+      const { fetchMuscleGroups } = await importClient();
+      expect(await fetchMuscleGroups()).toEqual({ back: [], arms: ["biceps"] });
+    });
+
+    it("uses the 24h taxonomy cache", async () => {
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        void url;
+        void init;
+        return jsonResponse({ data: [] });
+      });
+      setFetch(fetchMock);
+      const { fetchMuscleGroups } = await importClient();
+      await fetchMuscleGroups();
+      const init = fetchMock.mock.calls[0][1] as unknown as {
+        next?: { revalidate?: number };
+      };
+      expect(lastUrl(fetchMock)).toMatch(/\/muscles$/);
+      expect(init.next?.revalidate).toBe(86400);
+    });
+  });
 });

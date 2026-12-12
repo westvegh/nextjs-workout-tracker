@@ -1,8 +1,15 @@
 import {
   fetchCategories,
   fetchEquipment,
+  fetchMuscleGroups,
   fetchMuscles,
 } from "@/lib/exercise-api/client";
+import { fetchDemoSampleExercises } from "@/lib/demo-samples";
+import {
+  filterDemoSampleExercises,
+  isHostedDemoMode,
+  sanitizeExerciseForList,
+} from "@/lib/demo-gate";
 import {
   fetchExercisesThrough,
   searchAndPaginate,
@@ -83,6 +90,8 @@ export default async function ExercisesPage({
   let categories: string[] = [];
   let loadError: string | null = null;
 
+  const demoMode = isHostedDemoMode();
+
   try {
     // Any active filter goes through searchAndPaginate (upstream handles the
     // search + multi-value filters). No filters → direct API passthrough.
@@ -93,7 +102,18 @@ export default async function ExercisesPage({
       categoryParams.length ||
       hasVideoFilter
     );
-    const exercisesPromise = hasAnyFilter
+    const exercisesPromise: Promise<{
+      data: ApiExercise[];
+      total: number | null;
+    }> = demoMode
+      ? loadDemoFirstPage({
+          search: params.search,
+          muscles: muscleParams,
+          equipment: equipmentParams,
+          categories: categoryParams,
+          hasVideo: hasVideoFilter,
+        })
+      : hasAnyFilter
       ? searchAndPaginate(
           {
             search: params.search,
@@ -155,10 +175,58 @@ export default async function ExercisesPage({
             favorites: favoritesFilter,
           }}
           fetchPath="/api/list-exercises"
+          demoMode={demoMode}
         />
       )}
 
       <DemoFooterCta />
     </main>
   );
+}
+
+/**
+ * Hosted demo first page. Everything handed to the client component is
+ * sanitized here, so the RSC payload never carries long-form text or
+ * non-sample video URLs. "Has video" scopes to the sample-video set.
+ */
+async function loadDemoFirstPage(filters: {
+  search?: string;
+  muscles: string[];
+  equipment: string[];
+  categories: string[];
+  hasVideo: boolean;
+}): Promise<{ data: ApiExercise[]; total: number | null }> {
+  if (filters.hasVideo) {
+    const [samples, groups] = await Promise.all([
+      fetchDemoSampleExercises(),
+      fetchMuscleGroups().catch(() => ({})),
+    ]);
+    const filtered = filterDemoSampleExercises(samples, filters, groups);
+    return {
+      data: filtered.slice(0, PAGE_SIZE).map(sanitizeExerciseForList),
+      total: filtered.length,
+    };
+  }
+  const hasAnyFilter = !!(
+    filters.search ||
+    filters.muscles.length ||
+    filters.equipment.length ||
+    filters.categories.length
+  );
+  const result = hasAnyFilter
+    ? await searchAndPaginate(
+        {
+          search: filters.search,
+          muscles: filters.muscles,
+          equipment: filters.equipment,
+          categories: filters.categories,
+        },
+        PAGE_SIZE,
+        0
+      )
+    : await fetchExercisesThrough(PAGE_SIZE, 0);
+  return {
+    data: result.data.slice(0, PAGE_SIZE).map(sanitizeExerciseForList),
+    total: result.total,
+  };
 }

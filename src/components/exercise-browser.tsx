@@ -1,6 +1,6 @@
 "use client";
 
-import { Dumbbell, Search as SearchIcon } from "lucide-react";
+import { ArrowUpRight, Dumbbell, Search as SearchIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -13,6 +13,11 @@ import { EmptyState } from "@/components/empty-state";
 import { useExerciseFavorites } from "@/lib/exercise-favorites";
 import { useIntersection } from "@/lib/use-intersection";
 import type { ApiExercise } from "@/lib/exercise-api/types";
+import {
+  DEMO_API_KEY_URL,
+  DEMO_MAX_PAGINATION_DEPTH,
+  DEMO_SAMPLE_VIDEO_COUNT,
+} from "@/lib/demo-gate";
 
 const PAGE_SIZE = 24;
 
@@ -26,6 +31,8 @@ interface ExerciseBrowserProps {
   /** Raw URL for the client-side "load more" endpoint. Server hands this off
    *  since the exerciseapi key is server-only. */
   fetchPath: string;
+  /** Hosted demo (HOSTED_DEMO_MODE=1): sample-video scope + 100-result cap. */
+  demoMode?: boolean;
 }
 
 export function ExerciseBrowser({
@@ -36,6 +43,7 @@ export function ExerciseBrowser({
   initialTotal,
   initialFilters,
   fetchPath,
+  demoMode = false,
 }: ExerciseBrowserProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -47,7 +55,11 @@ export function ExerciseBrowser({
     initialExercises.length >= PAGE_SIZE && !filters.favorites
   );
   const [loadingMore, setLoadingMore] = useState(false);
-  const [total] = useState<number | null>(initialTotal);
+  // Hosted demo: true once the list reached the demo cap and more results
+  // exist upstream. Stops infinite scroll and shows the API-key callout.
+  const [demoLimited, setDemoLimited] = useState(false);
+  const total = initialTotal;
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
   const { favorites, hydrated: favsHydrated } = useExerciseFavorites();
 
   // When filters change, push to URL and rely on the server component to
@@ -71,23 +83,42 @@ export function ExerciseBrowser({
     [pathname, router]
   );
 
-  // When server re-renders with fresh initialExercises (URL changed),
-  // reset the client list so we don't accumulate stale results.
-  const prevSearch = useRef(searchParams.toString());
+  // When server re-renders with fresh initialExercises / initialFilters (URL
+  // changed, Back/Forward, or router.refresh), abort any in-flight loadMore
+  // and reset local state so stale rows or filters never leak across views.
+  const isFirstRender = useRef(true);
+  const searchKey = searchParams.toString();
   useEffect(() => {
-    const current = searchParams.toString();
-    if (current === prevSearch.current) return;
-    prevSearch.current = current;
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = null;
+    setLoadingMore(false);
+    setFilters(initialFilters);
     setExercises(initialExercises);
     setOffset(initialExercises.length);
-    setHasMore(initialExercises.length >= PAGE_SIZE && !filters.favorites);
-  }, [searchParams, initialExercises, filters.favorites]);
+    setHasMore(
+      initialExercises.length >= PAGE_SIZE && !initialFilters.favorites
+    );
+    setDemoLimited(false);
+  }, [searchKey, initialExercises, initialFilters]);
+
+  useEffect(() => {
+    return () => {
+      loadMoreAbortRef.current?.abort();
+    };
+  }, []);
 
   // Infinite scroll sentinel.
   const { setRef: sentinelRef, isIntersecting: sentinelIntersecting } =
     useIntersection({ rootMargin: "400px" });
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore || filters.favorites) return;
+    loadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
     setLoadingMore(true);
     try {
       const params = new URLSearchParams();
@@ -98,21 +129,52 @@ export function ExerciseBrowser({
       for (const e of filters.equipment) params.append("equipment", e);
       for (const c of filters.categories) params.append("category", c);
       if (filters.videos) params.set("videos", "1");
-      const resp = await fetch(`${fetchPath}?${params.toString()}`);
+      const resp = await fetch(`${fetchPath}?${params.toString()}`, {
+        signal: controller.signal,
+      });
       if (!resp.ok) throw new Error(`load failed: ${resp.status}`);
-      const body: { data: ApiExercise[] } = await resp.json();
+      const body: {
+        data: ApiExercise[];
+        total?: number | null;
+        demoLimited?: boolean;
+      } = await resp.json();
+      if (controller.signal.aborted) return;
       const fetched = Array.isArray(body.data) ? body.data : [];
-      setExercises((prev) => [...prev, ...fetched]);
+      setExercises((prev) => {
+        const seen = new Set(prev.map((e) => e.id));
+        const unique = fetched.filter((e) => !seen.has(e.id));
+        return unique.length > 0 ? [...prev, ...unique] : prev;
+      });
       setOffset((prev) => prev + fetched.length);
-      setHasMore(fetched.length >= PAGE_SIZE);
+      const nextOffset = offset + fetched.length;
+      const reachedDemoCap =
+        demoMode && nextOffset >= DEMO_MAX_PAGINATION_DEPTH;
+      if (demoMode && body.demoLimited === true) {
+        setDemoLimited(true);
+        setHasMore(false);
+      } else if (reachedDemoCap) {
+        // Older/edge responses without the flag: infer from the total.
+        const more =
+          body.total === undefined ||
+          body.total === null ||
+          body.total > DEMO_MAX_PAGINATION_DEPTH;
+        setDemoLimited(more);
+        setHasMore(false);
+      } else {
+        setHasMore(fetched.length >= PAGE_SIZE);
+      }
     } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
       toast.error("Could not load more exercises.");
       setHasMore(false);
       console.error(err);
     } finally {
-      setLoadingMore(false);
+      if (loadMoreAbortRef.current === controller) {
+        setLoadingMore(false);
+      }
     }
   }, [
+    demoMode,
     fetchPath,
     filters.categories,
     filters.equipment,
@@ -176,11 +238,23 @@ export function ExerciseBrowser({
         />
       </div>
 
-      {total !== null ? (
+      {total !== null || (demoMode && filters.videos) ? (
         <p className="mt-6 text-xs text-muted-foreground">
-          {filters.favorites
-            ? `${favorites.size} favorite${favorites.size === 1 ? "" : "s"}`
-            : `${total.toLocaleString()} total`}
+          {total !== null
+            ? filters.favorites
+              ? `${favorites.size} favorite${favorites.size === 1 ? "" : "s"}`
+              : `${total.toLocaleString()} total`
+            : null}
+          {demoMode && filters.videos && !filters.favorites ? (
+            <>
+              {total !== null ? (
+                <span className="mx-1.5" aria-hidden="true">
+                  &middot;
+                </span>
+              ) : null}
+              The live demo includes {DEMO_SAMPLE_VIDEO_COUNT} sample videos.
+            </>
+          ) : null}
         </p>
       ) : null}
 
@@ -211,7 +285,11 @@ export function ExerciseBrowser({
       ) : (
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {visible.map((exercise) => (
-            <ExerciseCard key={exercise.id} exercise={exercise} />
+            <ExerciseCard
+              key={exercise.id}
+              exercise={exercise}
+              demoMode={demoMode}
+            />
           ))}
         </div>
       )}
@@ -225,12 +303,39 @@ export function ExerciseBrowser({
           ))}
         </div>
       ) : null}
-      {!hasMore && exercises.length > 0 && !filters.favorites ? (
+      {demoMode && demoLimited ? (
+        <DemoLimitCallout />
+      ) : !hasMore && exercises.length > 0 && !filters.favorites ? (
         <p className="mt-10 text-center text-xs text-muted-foreground">
-          End of catalog.
+          {demoMode ? "End of results." : "End of catalog."}
         </p>
       ) : null}
     </>
+  );
+}
+
+function DemoLimitCallout() {
+  return (
+    <div
+      className="mt-10 rounded-lg border bg-card p-6 text-center"
+      data-testid="demo-limit-callout"
+    >
+      <p className="text-sm font-medium text-foreground">
+        Live demo preview is capped at {DEMO_MAX_PAGINATION_DEPTH} results.
+      </p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Your own key unlocks the full catalog.
+      </p>
+      <a
+        href={DEMO_API_KEY_URL}
+        target="_blank"
+        rel="noreferrer"
+        className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-foreground underline-offset-4 hover:underline"
+      >
+        Get an API key at exerciseapi.dev
+        <ArrowUpRight className="h-3.5 w-3.5" />
+      </a>
+    </div>
   );
 }
 
